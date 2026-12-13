@@ -1,0 +1,82 @@
+name: Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Preparar aplicativo
+        run: |
+          npm init -y
+          npm install --save-exact @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          mkdir -p www
+          cp index.html levels.js manifest.json icon.svg sw.js www/
+          npx cap init "Monte e Ganhe" br.com.blackspace.monteeganhe --web-dir www
+          npx cap add android
+          npx cap sync android
+      - name: Configurar Android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          s=p.read_text().replace('android:name=".MainActivity"', 'android:name=".MainActivity" android:screenOrientation="landscape"')
+          p.write_text(s)
+          p=next(Path('android/app/src/main/java').rglob('MainActivity.java'))
+          package=p.read_text().split(';')[0]+';'
+          p.write_text(package+"""
+          import com.getcapacitor.BridgeActivity;
+          import android.os.Bundle;
+          import android.view.View;
+          public class MainActivity extends BridgeActivity {
+            @Override public void onCreate(Bundle state) {
+              super.onCreate(state);
+              immersive();
+            }
+            @Override public void onWindowFocusChanged(boolean focus) {
+              super.onWindowFocusChanged(focus);
+              if(focus) immersive();
+            }
+            private void immersive() {
+              getWindow().getDecorView().setSystemUiVisibility(5894);
+            }
+          }
+          """)
+          PY
+          python3 -m pip install pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          from pathlib import Path
+          im=Image.new('RGB',(512,512),'#ffb52e')
+          d=ImageDraw.Draw(im)
+          d.rounded_rectangle((80,80,432,432),radius=40,fill='#ed3434')
+          for x in (174,338):
+            for y in (174,338):
+              d.ellipse((x-58,y-58,x+58,y+58),fill='#ff7777',outline='#a82020',width=10)
+          for p in Path('android/app/src/main/res').glob('mipmap-*/*.png'):
+            with Image.open(p) as old: size=old.size
+            im.resize(size,Image.Resampling.LANCZOS).save(p)
+          PY
+      - name: Compilar APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Monte-e-Ganhe-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
